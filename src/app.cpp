@@ -1,297 +1,231 @@
 #include "app.h"
 
-#include <errno.h> // NOLINT
-#include <getopt.h>
+#include "logger.h"
+
 #include <libmath.h>
-#include <limits.h> // NOLINT
-#include <stdint.h> // NOLINT
-#include <stdio.h>  // NOLINT
-#include <stdlib.h> // NOLINT
-#include <unistd.h>
+
+#include <nlohmann/json.hpp>
+
+#include <climits>
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace calculator
+{
 
 namespace
 {
 
-constexpr int kBaseTen = 10;
+constexpr int kExpectedArgCount = 2;
 
-struct Task
+int extractStrictInt(const nlohmann::json& jsonObj, const std::string& key)
 {
-    int value1;
-    int value2;
-    char operation;
-    int result;
-    int status;
-};
-
-void printHelp()
-{
-    // NOLINTNEXTLINE
-    printf("Калькулятор. Доступные опции:\n");
-    // NOLINTNEXTLINE
-    printf("  -a <число>   : Первое число\n");
-    // NOLINTNEXTLINE
-    printf("  -b <число>   : Второе число (игнорируется для !)\n");
-    // NOLINTNEXTLINE
-    printf("  -o <знак>    : Операция (+, -, *, /, ^, !)\n");
-    // NOLINTNEXTLINE
-    printf("  -h, --help   : Показать эту справку\n\n");
-    // NOLINTNEXTLINE
-    printf("Пример запуска:\n");
-    // NOLINTNEXTLINE
-    printf("  calculator -a 5 -b 2 -o +\n");
-}
-
-bool safeParseInt(const char* str, int& outValue)
-{
-    if (str == nullptr || *str == '\0')
+    if (!jsonObj.contains(key))
     {
-        return false;
+        throw std::invalid_argument("Missing required JSON field: '" + key +
+                                    "'");
     }
 
-    char* endptr = nullptr;
-    errno = 0;
-    const int64_t val = strtol(str, &endptr, kBaseTen);
+    const auto& field = jsonObj.at(key);
+    if (!field.is_number_integer() || field.is_boolean())
+    {
+        throw std::invalid_argument("Field '" + key +
+                                    "' must be a valid integer");
+    }
 
-    if ((errno == ERANGE && (val == LONG_MAX || val == LONG_MIN)) ||
-        (errno != 0 && val == 0))
-    {
-        return false;
-    }
-    if (*endptr != '\0')
-    {
-        return false;
-    }
+    const int64_t val = field.get<int64_t>();
     if (val < INT_MIN || val > INT_MAX)
     {
-        return false;
+        throw std::out_of_range("Field '" + key +
+                                "' is out of 32-bit int range");
     }
 
-    outValue = static_cast<int>(val);
-    return true;
-}
-
-bool validateOptions(bool hasA, bool hasB, char operation)
-{
-    if (operation == '!')
-    {
-        if (!hasA)
-        {
-            // NOLINTNEXTLINE
-            fprintf(stderr, "Error: Unary operation '!' requires operand -a\n");
-            return false;
-        }
-    }
-    else
-    {
-        if (!hasA || !hasB)
-        {
-            // NOLINTNEXTLINE
-            fprintf(stderr,
-                    "Error: Operation '%c' requires both operands: -a and -b\n",
-                    operation);
-            return false;
-        }
-    }
-    return true;
-}
-
-int makeTask(int argc, char** argv, Task& task)
-{
-    task.value1 = 0;
-    task.value2 = 0;
-    task.operation = '\0';
-    task.result = 0;
-    task.status = libmath::kSuccess;
-
-    bool hasA = false;
-    bool hasB = false;
-    bool hasO = false;
-
-    // NOLINTNEXTLINE
-    const option longOptions[] = {{"help", no_argument, nullptr, 'h'},
-                                  {nullptr, 0, nullptr, 0}};
-
-    int opt = 0;
-    optind = 1;
-    opterr = 0;
-
-    // NOLINTNEXTLINE
-    while ((opt = getopt_long(argc, argv, "a:b:o:h", longOptions, nullptr)) !=
-           -1)
-    {
-        switch (opt)
-        {
-            case 'a':
-                if (!safeParseInt(optarg, task.value1))
-                {
-                    // NOLINTNEXTLINE
-                    fprintf(
-                        stderr,
-                        "Error: Invalid or out-of-range value for -a: '%s'\n",
-                        optarg);
-                    return 1;
-                }
-                hasA = true;
-                break;
-            case 'b':
-                if (!safeParseInt(optarg, task.value2))
-                {
-                    // NOLINTNEXTLINE
-                    fprintf(
-                        stderr,
-                        "Error: Invalid or out-of-range value for -b: '%s'\n",
-                        optarg);
-                    return 1;
-                }
-                hasB = true;
-                break;
-            case 'o':
-                // NOLINTNEXTLINE
-                if (optarg[0] == '\0' || optarg[1] != '\0')
-                {
-                    // NOLINTNEXTLINE
-                    fprintf(
-                        stderr,
-                        "Error: Operator -o must be a single character: '%s'\n",
-                        optarg);
-                    return 1;
-                }
-                // NOLINTNEXTLINE
-                task.operation = optarg[0];
-                hasO = true;
-                break;
-            case 'h':
-                printHelp();
-                return 0;
-            case '?':
-                if (optopt == 'a' || optopt == 'b' || optopt == 'o')
-                {
-                    // NOLINTNEXTLINE
-                    fprintf(stderr, "Error: Option -%c requires an argument.\n",
-                            optopt);
-                }
-                else
-                {
-                    // NOLINTNEXTLINE
-                    fprintf(stderr, "Error: Unknown option.\n");
-                }
-                return 1;
-            default:
-                return 1;
-        }
-    }
-
-    if (!hasO)
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Missing required option: -o\n");
-        return 1;
-    }
-
-    if (!validateOptions(hasA, hasB, task.operation))
-    {
-        return 1;
-    }
-
-    return -1;
-}
-
-void makeCalculate(Task& task)
-{
-    switch (task.operation)
-    {
-        case '+':
-            task.status =
-                libmath::addition(task.value1, task.value2, task.result);
-            break;
-        case '-':
-            task.status =
-                libmath::subtraction(task.value1, task.value2, task.result);
-            break;
-        case '*':
-            task.status =
-                libmath::multiplication(task.value1, task.value2, task.result);
-            break;
-        case '/':
-            task.status =
-                libmath::division(task.value1, task.value2, task.result);
-            break;
-        case '^':
-            task.status = libmath::power(task.value1, task.value2, task.result);
-            break;
-        case '!':
-            task.status = libmath::factorial(task.value1, task.result);
-            break;
-        default:
-            task.status = 1;
-            break;
-    }
-}
-
-int printResult(const Task& task)
-{
-    if (task.status == libmath::kSuccess)
-    {
-        if (task.operation == '!')
-        {
-            // NOLINTNEXTLINE
-            printf("%d! = %d\n", task.value1, task.result);
-        }
-        else
-        {
-            // NOLINTNEXTLINE
-            printf("%d %c %d = %d\n", task.value1, task.operation, task.value2,
-                   task.result);
-        }
-        return 0;
-    }
-
-    if (task.status == libmath::kDivisionByZero)
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Division by zero!\n");
-    }
-    else if (task.status == libmath::kNegativeDegree)
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Degree must be non-negative!\n");
-    }
-    else if (task.status == libmath::kNegativeFactorial)
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Factorial number must be non-negative!\n");
-    }
-    else if (task.status == libmath::kOverflow)
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Integer overflow occurred!\n");
-    }
-    else
-    {
-        // NOLINTNEXTLINE
-        fprintf(stderr, "Error: Unknown math or operation error!\n");
-    }
-
-    return 1;
+    return static_cast<int>(val);
 }
 
 } // namespace
 
-namespace app
+int Application::run(int argc, char** argv)
 {
-
-int applicationRun(int argc, char** argv)
-{
-    Task task{};
-    const int parseStatus = makeTask(argc, argv, task);
-
-    if (parseStatus >= 0)
+    try
     {
-        return parseStatus;
-    }
+        if (argc == kExpectedArgCount)
+        {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+            const std::string arg{argv[1]};
+            if (arg == "-h" || arg == "--help")
+            {
+                printHelp();
+                return 0;
+            }
+        }
 
-    makeCalculate(task);
-    return printResult(task);
+        getTask(argc, argv);
+        makeCalculate();
+        printResult();
+        return 0;
+    }
+    catch (const std::exception& ex)
+    {
+        Logger::getInstance().error(ex.what());
+        std::cerr << "Error: " << ex.what() << '\n';
+        return 1;
+    }
 }
 
-} // namespace app
+const Task& Application::getCurrentTask() const
+{
+    return task_;
+}
+
+void Application::printHelp()
+{
+    std::cout << "Калькулятор (JSON режим). Доступные аргументы:\n"
+              << "  '<json_string>' : Строка в формате JSON с параметрами "
+                 "вычисления\n"
+              << "  -h, --help      : Показать эту справку\n\n"
+              << "Пример запуска:\n"
+              << "  calculator '{\"firstValue\": 5, \"secondValue\": 2, "
+                 "\"operation\": \"+\"}'\n"
+              << "  calculator '{\"firstValue\": 5, \"operation\": \"!\"}'\n";
+}
+
+void Application::getTask(int argc, char** argv)
+{
+    if (argc != kExpectedArgCount)
+    {
+        throw std::invalid_argument(
+            "Invalid number of arguments. Use --help for usage info.");
+    }
+
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    const std::string jsonInput{argv[1]};
+    parseJsonTask(jsonInput);
+}
+
+void Application::parseJsonTask(const std::string& jsonString)
+{
+    nlohmann::json parsedJson;
+    try
+    {
+        parsedJson = nlohmann::json::parse(jsonString);
+    }
+    catch (const nlohmann::json::parse_error& e)
+    {
+        throw std::invalid_argument(std::string("JSON parse error: ") +
+                                    e.what());
+    }
+
+    if (!parsedJson.is_object())
+    {
+        throw std::invalid_argument("Input JSON must be an object");
+    }
+
+    if (!parsedJson.contains("operation") ||
+        !parsedJson.at("operation").is_string())
+    {
+        throw std::invalid_argument(
+            "Missing or invalid 'operation' field in JSON");
+    }
+
+    const std::string opStr = parsedJson.at("operation").get<std::string>();
+    if (opStr.size() != 1)
+    {
+        throw std::invalid_argument(
+            "Field 'operation' must be a single character");
+    }
+
+    task_.operation = opStr[0];
+    task_.firstValue = extractStrictInt(parsedJson, "firstValue");
+
+    if (task_.operation != '!')
+    {
+        task_.secondValue = extractStrictInt(parsedJson, "secondValue");
+    }
+    else
+    {
+        task_.secondValue = 0;
+    }
+
+    task_.result = 0;
+    task_.status = libmath::kSuccess;
+}
+
+void Application::makeCalculate()
+{
+    switch (task_.operation)
+    {
+        case '+':
+            task_.status = libmath::addition(task_.firstValue,
+                                             task_.secondValue, task_.result);
+            break;
+        case '-':
+            task_.status = libmath::subtraction(
+                task_.firstValue, task_.secondValue, task_.result);
+            break;
+        case '*':
+            task_.status = libmath::multiplication(
+                task_.firstValue, task_.secondValue, task_.result);
+            break;
+        case '/':
+            task_.status = libmath::division(task_.firstValue,
+                                             task_.secondValue, task_.result);
+            break;
+        case '^':
+            task_.status = libmath::power(task_.firstValue, task_.secondValue,
+                                          task_.result);
+            break;
+        case '!':
+            task_.status = libmath::factorial(task_.firstValue, task_.result);
+            break;
+        default:
+            throw std::invalid_argument(std::string("Unknown operation: '") +
+                                        task_.operation + "'");
+    }
+
+    if (task_.status == libmath::kDivisionByZero)
+    {
+        throw std::runtime_error("Division by zero!");
+    }
+    if (task_.status == libmath::kNegativeDegree)
+    {
+        throw std::invalid_argument("Degree must be non-negative!");
+    }
+    if (task_.status == libmath::kNegativeFactorial)
+    {
+        throw std::invalid_argument("Factorial number must be non-negative!");
+    }
+    if (task_.status == libmath::kOverflow)
+    {
+        throw std::overflow_error("Integer overflow occurred!");
+    }
+    if (task_.status != libmath::kSuccess)
+    {
+        throw std::runtime_error("Unknown math error!");
+    }
+}
+
+void Application::printResult() const
+{
+    std::string outputMessage;
+    if (task_.operation == '!')
+    {
+        outputMessage = std::to_string(task_.firstValue) +
+                        "! = " + std::to_string(task_.result);
+    }
+    else
+    {
+        outputMessage = std::to_string(task_.firstValue) + " " +
+                        task_.operation + " " +
+                        std::to_string(task_.secondValue) + " = " +
+                        std::to_string(task_.result);
+    }
+
+    Logger::getInstance().info("Calculation success: " + outputMessage);
+    std::cout << outputMessage << '\n';
+}
+
+} // namespace calculator

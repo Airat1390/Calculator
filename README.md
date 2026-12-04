@@ -1,20 +1,26 @@
-# CMake CLI Calculator
+# CMake CLI Calculator (OOP & JSON)
 
-Консольный калькулятор, написанный по ТЗ (без STL, с парсингом `getopt`). Автоматически подтягивает математическую библиотеку и настройки линтеров через `FetchContent`.
+Консольный калькулятор в парадигме ООП с передачей входных данных в формате JSON, логированием (Singleton на базе `spdlog`) и покрытием unit-тестами (`Google Test`).
 
 ## Зависимости
 
 ```bash
-sudo apt update && sudo apt install cmake g++ clang-format clang-tidy
+sudo apt update && sudo apt install -y cmake g++ gdb clang-format clang-tidy
 ```
+*(Библиотеки `libmath`, `nlohmann_json`, `spdlog` и `googletest` загружаются автоматически через `CMake FetchContent`).*
 
-## Сборка и форматирование
+## Сборка, форматирование и тесты
 
 ```bash
-# Сборка проекта
-rm -rf build && cmake -B build && cmake --build build
+# Сборка проекта (в режиме Debug для отладки или стандартная)
+cmake -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j\$(nproc)
 
-# Автоматическое форматирование кода (clang-format)
+# Запуск unit-тестов
+ctest --test-dir build --output-on-failure
+# или напрямую: ./build/calculator_tests
+
+# Автоматическое форматирование кода
 cmake --build build --target format
 ```
 
@@ -24,10 +30,14 @@ cmake --build build --target format
 # Глобальная установка в систему
 sudo cmake --build build --target install
 
-# Примеры использования из любой папки
-calculator -h
-calculator -a 5 -b 5 -o +
-calculator -a 5 -o !
-calculator -a 13 -o !
+# Справка
+calculator --help
+
+# Примеры вычислений (JSON-ввод)
+calculator '{"firstValue": 5, "secondValue": 2, "operation": "+"}'
+calculator '{"firstValue": 5, "operation": "!"}'
+calculator '{"firstValue": 10, "secondValue": 0, "operation": "/"}'
 ```
+
+Результаты вычислений и ошибки дублируются в лог-файл `calculator.log`.
 
