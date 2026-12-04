@@ -2,5 +2,6 @@
 
 int main(int argc, char** argv)
 {
-    return app::applicationRun(argc, argv);
+    calculator::Application application;
+    return application.run(argc, argv);
 }
